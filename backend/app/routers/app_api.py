@@ -39,7 +39,7 @@ from ..security import make_token, verify_password
 from ..services.calls import CALLBACK_ACTION, device_summary, save_call
 from ..services.rules import HOT
 from ..services.leads import add_event, allowed_stages, complete_followup, record_outcome
-from ..timeutil import ist_day_bounds, to_utc_naive, utcnow
+from ..timeutil import ist_day_bounds, iso_utc, to_utc_naive, utcnow
 from .leads import lead_detail, should_mask
 
 router = APIRouter(prefix="/app", tags=["telecaller app"])
@@ -271,12 +271,15 @@ def app_alerts_read(body: AlertsReadIn, s: tuple[User, Device] = Depends(approve
 def numbers(s: tuple[User, Device] = Depends(approved_device), db: Session = Depends(get_db)):
     """Lead numbers this user may call. The phone uploads only calls with these numbers."""
     user, _ = s
-    rows = db.execute(select(Lead.id, Lead.phone, Lead.alt_phone).where(lead_scope(user))).all()
+    rows = db.execute(select(Lead.id, Lead.phone, Lead.alt_phone, Lead.name, Lead.assigned_at, Lead.created_at)
+                      .where(lead_scope(user))).all()
     out = []
-    for lead_id, phone, alt in rows:
-        out.append({"lead_id": str(lead_id), "phone": phone})
+    for lead_id, phone, alt, name, assigned_at, created_at in rows:
+        # Calls made before the lead was given to this person are not about this lead: the phone skips them.
+        since = iso_utc(assigned_at or created_at)
+        out.append({"lead_id": str(lead_id), "phone": phone, "name": name, "since": since})
         if alt:
-            out.append({"lead_id": str(lead_id), "phone": alt})
+            out.append({"lead_id": str(lead_id), "phone": alt, "name": name, "since": since})
     return {"numbers": out}
 
 

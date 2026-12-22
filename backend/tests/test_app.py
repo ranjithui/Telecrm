@@ -80,7 +80,9 @@ def test_calls_only_for_lead_numbers_and_never_twice(world, as_user):
     approve_all(as_user("admin@test.in"))
 
     nums = phone.get("/api/app/numbers").json()["numbers"]
-    assert {"lead_id": lead_id, "phone": "+919876500001"} in nums
+    mine = next(n for n in nums if n["phone"] == "+919876500001")
+    # The phone gets the name and when the lead became this person's, to skip earlier calls.
+    assert mine["lead_id"] == lead_id and mine["name"] and mine["since"].endswith("Z")
 
     calls = [
         {"client_call_id": "11", "phone": "09876500001", "direction": "out", "started_at": ago(30),
