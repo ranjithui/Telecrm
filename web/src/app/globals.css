@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-ink: #0f1e3d;
+  --color-muted: #5b6b88;
+  --color-line: #e3e8f2;
+  --color-canvas: #f5f7fb;
+  --color-brand: #2563eb;
+  --color-brand-dark: #1e40af;
+  --color-nav: #0f1e3d;
+  --font-sans: var(--font-inter), "Segoe UI", system-ui, sans-serif;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+input,
+select,
+textarea,
+button {
+  font: inherit;
+}
