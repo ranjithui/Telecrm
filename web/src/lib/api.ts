@@ -106,6 +106,37 @@ export type LeadDetail = {
   decision_maker: boolean | null;
   assigned_at: string | null;
   first_called_at: string | null;
+  unit: string | null;
+  deal_value: number | null;
+  visits: Visit[];
+  booking: Booking | null;
+};
+
+export type VisitStatus = "scheduled" | "confirmed" | "done" | "no_show" | "cancelled";
+export type Visit = {
+  id: string;
+  lead_id: string;
+  lead_name: string;
+  lead_phone: string;
+  lead_stage: string;
+  project: string | null;
+  scheduled_at: string;
+  status: VisitStatus;
+  sales_owner_id: string | null;
+  sales_owner: string | null;
+  booked_by: string | null;
+  feedback: string | null;
+  cancel_reason: string | null;
+};
+export type Booking = {
+  id: string;
+  unit: string;
+  deal_value: number;
+  booking_date: string;
+  sales_owner: string | null;
+  telecaller: string | null;
+  status: string;
+  cancel_reason: string | null;
 };
 
 export type Timeline = "0-3m" | "3-6m" | "6m+" | "unsure";

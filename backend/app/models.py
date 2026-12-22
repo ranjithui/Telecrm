@@ -1,11 +1,13 @@
 """Database tables. Every business row carries company_id so the system can serve more companies later."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -151,6 +153,9 @@ class Lead(Base):
     # Signals the telecaller records on the outcome form.
     buying_timeline: Mapped[str | None] = mapped_column(String(20))  # 0-3m, 3-6m, 6m+, unsure
     decision_maker: Mapped[bool | None] = mapped_column(Boolean)
+    # Phase 4: the unit or plot being discussed and the expected (quoted) deal value in rupees.
+    unit: Mapped[str | None] = mapped_column(String(100))
+    deal_value: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class LeadEvent(Base):
@@ -284,3 +289,45 @@ class Alert(Base):
     key: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     read_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+VISIT_STATUSES = ("scheduled", "confirmed", "done", "no_show", "cancelled")
+
+
+class SiteVisit(Base):
+    """A site visit booked for a lead. The telecaller who booked it keeps credit for it and any booking."""
+    __tablename__ = "site_visits"
+    __table_args__ = (Index("ix_visits_company_at", "company_id", "scheduled_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"), index=True)
+    lead_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("leads.id"), index=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id"))
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime)
+    sales_owner_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    booked_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(20), default="scheduled")
+    feedback: Mapped[str | None] = mapped_column(Text)
+    cancel_reason: Mapped[str | None] = mapped_column(String(200))
+    followup_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("followups.id"))
+    done_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class Booking(Base):
+    """A closed deal. Cancelled bookings stay for the record but no longer count."""
+    __tablename__ = "bookings"
+    __table_args__ = (Index("ix_bookings_company_date", "company_id", "booking_date"),)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"), index=True)
+    lead_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("leads.id"), index=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id"))
+    unit: Mapped[str] = mapped_column(String(100))
+    deal_value: Mapped[int] = mapped_column(BigInteger)
+    booking_date: Mapped[date] = mapped_column(Date)
+    sales_owner_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    telecaller_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    cancel_reason: Mapped[str | None] = mapped_column(String(200))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

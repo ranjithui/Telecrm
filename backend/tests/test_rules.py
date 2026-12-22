@@ -91,7 +91,7 @@ def test_calling_stops_the_speed_clock(world, as_user):
     lead = make_lead(mgr, world["priya"])
     as_user("priya@test.in").post(f"/api/leads/{lead['id']}/outcome", json={"outcome": "not_answered"})
     done = run_at(40)
-    assert done == {"reminded": 0, "escalated": 0, "reassigned": 0, "stale": 0}
+    assert done == {"reminded": 0, "escalated": 0, "reassigned": 0, "stale": 0, "visit_reminders": 0}
 
 
 def test_no_speed_alerts_outside_working_hours(world, as_user):
@@ -158,7 +158,7 @@ def test_score_adds_signals_with_reasons(world, as_user):
     r = priya.post(f"/api/leads/{lead['id']}/outcome", json={
         "outcome": "site_visit_booked", "visit_at": future(48), "sales_owner_id": str(world["arun"])}).json()
     assert r["score"] == 65
-    r = mgr.post(f"/api/leads/{lead['id']}/stage", json={"stage": "visit_done"}).json()
+    r = mgr.post(f"/api/leads/{lead['id']}/stage", json={"stage": "visit_done", "visit_feedback": "Liked it"}).json()
     assert r["score"] == 95
     listing = mgr.get("/api/leads").json()["items"]
     assert listing[0]["score"] == 95

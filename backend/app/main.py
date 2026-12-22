@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from .routers import admin, app_api, auth, calls, dashboard, followups, imports, leads
+from .routers import admin, app_api, auth, calls, dashboard, followups, imports, leads, pipeline, reports, visits
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -20,7 +20,7 @@ app = FastAPI(title="CUG CRM API", version="0.1.0", lifespan=lifespan)
 
 # The web CRM calls these through its own /api path, so the browser only ever talks to one site.
 for r in (auth.router, admin.router, leads.router, followups.router, imports.router, calls.router,
-          app_api.router, dashboard.router):
+          app_api.router, dashboard.router, visits.router, pipeline.router, reports.router):
     app.include_router(r, prefix="/api")
 
 

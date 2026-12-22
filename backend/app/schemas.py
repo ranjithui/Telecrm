@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Literal, Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
@@ -186,6 +186,8 @@ class LeadUpdate(BaseModel):
     remarks: str | None = None
     buying_timeline: Timeline | None = None
     decision_maker: bool | None = None
+    unit: str | None = Field(default=None, max_length=100)
+    deal_value: int | None = Field(default=None, ge=0, le=10**12)
 
 
 class EventOut(BaseModel):
@@ -242,11 +244,66 @@ class LeadDetail(BaseModel):
     decision_maker: bool | None = None
     assigned_at: UTCDateTime | None = None
     first_called_at: UTCDateTime | None = None
+    unit: str | None = None
+    deal_value: int | None = None
+    visits: list["VisitOut"] = []
+    booking: "BookingOut | None" = None
+
+
+class VisitOut(BaseModel):
+    id: uuid.UUID
+    lead_id: uuid.UUID
+    lead_name: str
+    lead_phone: str
+    lead_stage: str
+    project: str | None
+    scheduled_at: UTCDateTime
+    status: str
+    sales_owner_id: uuid.UUID | None
+    sales_owner: str | None
+    booked_by: str | None
+    feedback: str | None
+    cancel_reason: str | None
+
+
+class BookingOut(BaseModel):
+    id: uuid.UUID
+    unit: str
+    deal_value: int
+    booking_date: date
+    sales_owner: str | None
+    telecaller: str | None
+    status: str
+    cancel_reason: str | None
 
 
 class StageIn(BaseModel):
     stage: str
     lost_reason: str | None = None
+    # What some stages need: a visit to schedule, visit feedback, the quoted unit and price, the booking.
+    visit_at: datetime | None = None
+    sales_owner_id: uuid.UUID | None = None
+    visit_feedback: str | None = Field(default=None, max_length=2000)
+    unit: str | None = Field(default=None, max_length=100)
+    deal_value: int | None = Field(default=None, ge=0, le=10**12)
+    booking_date: date | None = None
+
+    _t = field_validator("visit_at")(lambda v: to_utc_naive(v) if isinstance(v, datetime) else v)
+
+
+class VisitIn(BaseModel):
+    at: datetime
+    sales_owner_id: uuid.UUID
+
+    _t = field_validator("at")(lambda v: to_utc_naive(v) if isinstance(v, datetime) else v)
+
+
+class VisitAction(BaseModel):
+    feedback: str = Field(default="", max_length=2000)
+    reason: str = Field(default="", max_length=200)
+    at: datetime | None = None
+
+    _t = field_validator("at")(lambda v: to_utc_naive(v) if isinstance(v, datetime) else v)
 
 
 def _utc_opt(v):
@@ -322,3 +379,6 @@ class ImportCheck(BaseModel):
 class ImportResult(ImportCheck):
     created: int
     assigned: dict[str, int]
+
+
+LeadDetail.model_rebuild()

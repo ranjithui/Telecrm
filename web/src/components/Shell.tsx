@@ -22,12 +22,12 @@ type NavItem = { href: string; label: string; roles?: Role[]; soon?: string };
 const NAV: NavItem[] = [
   { href: "/overview", label: "Overview", roles: ["team_leader", "manager"] },
   { href: "/leads", label: "Leads", roles: ["telecaller", "sales", "team_leader", "manager"] },
-  { href: "/pipeline", label: "Pipeline", soon: "Phase 4" },
+  { href: "/pipeline", label: "Pipeline", roles: ["telecaller", "sales", "team_leader", "manager"] },
   { href: "/calls", label: "Calls", roles: ["telecaller", "sales", "team_leader", "manager"] },
   { href: "/follow-ups", label: "Follow-ups", roles: ["telecaller", "sales", "team_leader", "manager"] },
-  { href: "/site-visits", label: "Site visits", soon: "Phase 4" },
+  { href: "/site-visits", label: "Site visits", roles: ["telecaller", "sales", "team_leader", "manager"] },
   { href: "/team", label: "Team", roles: ["telecaller", "sales", "team_leader", "manager"] },
-  { href: "/reports", label: "Reports", soon: "Phase 4" },
+  { href: "/reports", label: "Reports", roles: ["team_leader", "manager"] },
 ];
 
 const SETTINGS: NavItem[] = [

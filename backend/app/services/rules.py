@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..models import MANAGER, TELECALLER, Alert, Call, Company, FollowUp, Lead, LeadEvent, Stage, User
+from ..models import MANAGER, TELECALLER, Alert, Call, Company, FollowUp, Lead, LeadEvent, SiteVisit, Stage, User
 from ..timeutil import IST, to_utc_naive, utcnow
 
 log = logging.getLogger("rules")
@@ -284,6 +284,29 @@ def run_company(db: Session, company: Company, now: datetime | None = None) -> d
                              f"{lead.name} has had no activity for {days}+ days in {stage.title()}",
                              f"stale:{lead.id}:{lead.last_activity_at.isoformat(timespec='seconds')}:{m.id}", lead.id):
                     done["stale"] += 1
+
+    # Site visit reminders to the sales executive: the day before and 2 hours before.
+    from .visits import fmt_ist
+    done["visit_reminders"] = 0
+    for v, lead in db.execute(select(SiteVisit, Lead).join(Lead, Lead.id == SiteVisit.lead_id).where(
+            SiteVisit.company_id == company.id, SiteVisit.status.in_(("scheduled", "confirmed")),
+            SiteVisit.scheduled_at > now, SiteVisit.scheduled_at <= now + timedelta(hours=24))).all():
+        if not v.sales_owner_id:
+            continue
+        left = v.scheduled_at - now
+        stamp = v.scheduled_at.isoformat(timespec="minutes")
+        if left <= timedelta(hours=2):
+            sent = add_alert(db, company.id, v.sales_owner_id, "visit_soon",
+                             f"Site visit with {lead.name} at {fmt_ist(v.scheduled_at)} (in under 2 hours)",
+                             f"visit2:{v.id}:{stamp}", lead.id)
+        elif v.created_at <= v.scheduled_at - timedelta(hours=24) or left > timedelta(hours=3):
+            sent = add_alert(db, company.id, v.sales_owner_id, "visit_tomorrow",
+                             f"Site visit with {lead.name} on {fmt_ist(v.scheduled_at)}"
+                             + (" (confirmed)" if v.status == "confirmed" else ": call to confirm"),
+                             f"visit1:{v.id}:{stamp}", lead.id)
+        else:
+            sent = False
+        done["visit_reminders"] += int(sent)
     return done
 
 

@@ -19,6 +19,7 @@ from ..models import (
     Lead,
     LeadEvent,
     Outcome,
+    SiteVisit,
     Stage,
     User,
 )
@@ -82,8 +83,13 @@ def change_stage(db: Session, lead: Lead, new_key: str, actor: User | None,
     lead.stage_changed_at = now
     lead.last_activity_at = now
     lead.lost_reason = lost_reason if new.kind == "lost" else None
+    from .visits import cancel_booking, cancel_open_visits
     if new.kind in CLOSED_KINDS or new.kind == "nurture":
         cancel_open_followups(db, lead)
+        cancel_open_visits(db, lead, f"Lead moved to {new.name}")
+    if old in stages and stages[old].kind == "won":
+        # Leaving Booked means the deal fell through: it no longer counts as revenue.
+        cancel_booking(db, lead, actor, f"Moved to {new.name}" + (f": {lost_reason}" if lost_reason else ""))
     data = {"from": old, "to": new_key}
     if lost_reason and new.kind == "lost":
         data["reason"] = lost_reason
@@ -122,6 +128,8 @@ def create_followup(db: Session, lead: Lead, due_at: datetime, action: str, acto
 def complete_followup(db: Session, f: FollowUp, lead: Lead, actor: User) -> None:
     if f.status != "open":
         raise HTTPException(409, "This follow-up is already closed.")
+    if db.scalar(select(SiteVisit.id).where(SiteVisit.followup_id == f.id)):
+        raise HTTPException(409, "Record this site visit as done or no-show on the lead page or the Site visits page.")
     f.status = "done"
     f.done_at = utcnow()
     lead.last_activity_at = f.done_at
@@ -163,7 +171,6 @@ def record_outcome(db: Session, lead: Lead, actor: User, outcome_key: str, note:
     lead.last_activity_at = now
     if lead.first_called_at is None:
         lead.first_called_at = now
-    kind = stage_kind(db, lead.company_id, lead.stage)
 
     # What the customer told us on the call.
     edited = []
@@ -198,13 +205,8 @@ def record_outcome(db: Session, lead: Lead, actor: User, outcome_key: str, note:
         if lead.stage in ("new", "attempting"):
             change_stage(db, lead, "connected", actor)
     elif outcome_key == "site_visit_booked":
-        sales = active_user(db, lead.company_id, sales_owner_id, SALES)
-        if lead.sales_owner_id != sales.id:
-            lead.sales_owner_id = sales.id
-            add_event(db, lead, "assigned", actor, role="sales", to=str(sales.id), to_name=sales.name)
-        if kind == "open" and lead.stage not in ("visit_done", "negotiation"):
-            change_stage(db, lead, "visit_scheduled", actor)
-        create_followup(db, lead, visit_at, "Site visit", actor, assignee_id=sales.id)
+        from .visits import schedule_visit
+        schedule_visit(db, lead, actor, visit_at, sales_owner_id)
     elif outcome_key == "not_interested":
         change_stage(db, lead, "lost", actor, lost_reason=lost_reason or "Not interested")
     elif outcome_key == "wrong_number":

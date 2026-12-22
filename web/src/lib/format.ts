@@ -118,3 +118,25 @@ export function scoreLabel(score: number): { text: string; cls: string } {
   if (score >= 40) return { text: `Warm ${score}`, cls: "bg-amber-100 text-amber-900" };
   return { text: `Cold ${score}`, cls: "bg-sky-100 text-sky-800" };
 }
+
+/** Rupees in the Indian way: ₹27,50,000. */
+export function fmtINR(v: number | null | undefined): string {
+  if (v == null) return "—";
+  return "₹" + Math.round(v).toLocaleString("en-IN");
+}
+
+/** Short rupees for cards and tiles: ₹27.5 L, ₹1.2 Cr. */
+export function fmtINRShort(v: number | null | undefined): string {
+  if (!v) return "₹0";
+  if (v >= 1e7) return `₹${+(v / 1e7).toFixed(2)} Cr`;
+  if (v >= 1e5) return `₹${+(v / 1e5).toFixed(1)} L`;
+  return "₹" + Math.round(v).toLocaleString("en-IN");
+}
+
+export const VISIT_STATUS: Record<string, { text: string; cls: string }> = {
+  scheduled: { text: "Scheduled", cls: "bg-blue-100 text-blue-800" },
+  confirmed: { text: "Confirmed", cls: "bg-green-100 text-green-800" },
+  done: { text: "Done", cls: "bg-violet-100 text-violet-800" },
+  no_show: { text: "No-show", cls: "bg-red-100 text-red-800" },
+  cancelled: { text: "Cancelled", cls: "bg-slate-100 text-slate-600" },
+};

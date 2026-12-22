@@ -4,11 +4,12 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { useApp } from "@/components/Shell";
-import { Button, Card, Chip, ErrorText, Input, Label, Modal, Select, Textarea, cx } from "@/components/ui";
+import { Button, Card, Chip, ErrorText, Input, Label, Select, Textarea, cx } from "@/components/ui";
 import { api, ApiError, TIMELINES, type LeadDetail, type LeadEvent, type Stage, type Timeline } from "@/lib/api";
 import { useLoad } from "@/lib/useLoad";
-import { defaultFollowUpTime, fmtDateTime, fmtDue, fmtDuration, fromLocalInput, scoreLabel, stageColor, stageName } from "@/lib/format";
+import { VISIT_STATUS, defaultFollowUpTime, fmtDateTime, fmtDue, fmtDuration, fmtINR, fromLocalInput, scoreLabel, stageColor, stageName } from "@/lib/format";
 import { ReassignModal } from "../LeadsView";
+import { NewVisitModal, StageModal, VisitActions } from "@/components/deals";
 
 export default function LeadView() {
   const { id } = useParams<{ id: string }>();
@@ -83,6 +84,8 @@ export default function LeadView() {
                 <Row k="Buying in" v={TIMELINES.find((t) => t.key === lead.buying_timeline)?.label ?? null} />
                 <Row k="Decision maker" v={lead.decision_maker == null ? null : lead.decision_maker ? "Yes" : "No"} />
                 <Row k="Project" v={lead.project} />
+                <Row k="Unit" v={lead.unit} />
+                <Row k={lead.booking ? "Deal value" : "Quoted / expected"} v={lead.deal_value ? fmtINR(lead.deal_value) : null} />
                 <Row k="Source" v={lead.source} />
                 <Row k="Campaign" v={lead.campaign} />
                 <Row k="Attempts" v={String(lead.attempt_count)} />
@@ -102,11 +105,24 @@ export default function LeadView() {
         </div>
 
         <div className="flex flex-col gap-4">
+          {lead.booking && <BookingCard lead={lead} />}
+          <VisitsCard lead={lead} onChange={setLead} />
           <NextSteps lead={lead} onChange={setLead} reload={load} />
         </div>
       </div>
 
-      {stageModal && <StageModal lead={lead} onClose={() => setStageModal(false)} onSaved={(l) => (setLead(l), setStageModal(false))} />}
+      {stageModal && (
+        <StageModal
+          leadId={lead.id}
+          current={lead.stage}
+          allowed={lead.allowed_stages}
+          hasOpenVisit={lead.visits.some((v) => v.status === "scheduled" || v.status === "confirmed")}
+          unit={lead.unit}
+          dealValue={lead.deal_value}
+          onClose={() => setStageModal(false)}
+          onSaved={(l) => (setLead(l), setStageModal(false))}
+        />
+      )}
       {reassign && <ReassignModal ids={[lead.id]} onClose={() => setReassign(false)} onDone={() => (setReassign(false), load())} />}
     </>
   );
@@ -372,6 +388,24 @@ function eventText(e: LeadEvent, stages: Stage[]): { title: string; body?: strin
         : "Missed call from customer";
       return { title, body: d.sim ? String(d.sim) : undefined, tone: dir === "missed" || dir === "rejected" ? "bg-red-100 text-red-700" : "bg-sky-100 text-sky-700" };
     }
+    case "visit_scheduled":
+      return { title: `Site visit booked for ${fmtDateTime(d.at as string)}`, body: d.sales ? `With ${d.sales}` : undefined, tone: "bg-indigo-100 text-indigo-700" };
+    case "visit_confirmed":
+      return { title: "Customer confirmed the site visit", tone: "bg-indigo-100 text-indigo-700" };
+    case "visit_rescheduled":
+      return { title: `Site visit moved to ${fmtDateTime(d.at as string)}`, tone: "bg-indigo-100 text-indigo-700" };
+    case "visit_done":
+      return { title: "Site visit done", body: d.feedback as string, tone: "bg-indigo-100 text-indigo-700" };
+    case "visit_no_show":
+      return { title: "Did not come for the site visit", body: "Back to the telecaller to book again", tone: "bg-red-100 text-red-700" };
+    case "visit_cancelled":
+      return { title: "Site visit cancelled", body: d.reason as string, tone: "bg-slate-100 text-slate-600" };
+    case "quoted":
+      return { title: `Quoted ${fmtINR(Number(d.deal_value))}`, body: d.unit as string, tone: "bg-emerald-100 text-emerald-700" };
+    case "booked":
+      return { title: `Booked at ${fmtINR(Number(d.deal_value))}`, body: `${d.unit} · ${d.booking_date}`, tone: "bg-emerald-100 text-emerald-800" };
+    case "booking_cancelled":
+      return { title: "Booking cancelled", body: d.reason as string, tone: "bg-red-100 text-red-700" };
     case "edited":
       return { title: "Details edited", body: Array.isArray(d.fields) ? d.fields.join(", ") : undefined, tone: "bg-slate-100 text-slate-600" };
     default:
@@ -399,6 +433,62 @@ function Timeline({ events, stages }: { events: LeadEvent[]; stages: Stage[] }) 
         );
       })}
     </ol>
+  );
+}
+
+function BookingCard({ lead }: { lead: LeadDetail }) {
+  const b = lead.booking!;
+  return (
+    <Card title="Booking" actions={<Chip className="bg-emerald-100 text-emerald-800">{fmtINR(b.deal_value)}</Chip>}>
+      <dl className="grid grid-cols-[100px_1fr] gap-y-1.5 text-sm">
+        <Row k="Unit" v={b.unit} />
+        <Row k="Booked on" v={new Date(b.booking_date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} />
+        <Row k="Sales" v={b.sales_owner} />
+        <Row k="Telecaller" v={b.telecaller} />
+      </dl>
+      <p className="mt-2 text-xs text-muted">If the deal falls through, move the lead to Lost; the booking then stops counting.</p>
+    </Card>
+  );
+}
+
+function VisitsCard({ lead, onChange }: { lead: LeadDetail; onChange: (l: LeadDetail) => void }) {
+  const [adding, setAdding] = useState(false);
+  const open = lead.visits.some((v) => v.status === "scheduled" || v.status === "confirmed");
+  const closed = ["won", "lost", "invalid"];
+  return (
+    <Card
+      title="Site visits"
+      actions={
+        !open && (
+          <button className="text-sm text-brand" onClick={() => setAdding(true)}>
+            Book a visit
+          </button>
+        )
+      }
+    >
+      {lead.visits.length === 0 && <p className="text-sm text-muted">No site visit yet.</p>}
+      <div className="flex flex-col gap-3">
+        {lead.visits.map((v) => (
+          <div key={v.id} className="rounded-lg border border-slate-200 p-3 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <b>{fmtDateTime(v.scheduled_at)}</b>
+              <Chip className={VISIT_STATUS[v.status].cls}>{VISIT_STATUS[v.status].text}</Chip>
+            </div>
+            <div className="text-xs text-muted">
+              {v.sales_owner ? `With ${v.sales_owner}` : "No sales executive"}
+              {v.booked_by ? ` · booked by ${v.booked_by}` : ""}
+            </div>
+            {(v.feedback || v.cancel_reason) && <p className="mt-1">{v.feedback ?? v.cancel_reason}</p>}
+            <div className="mt-2">
+              <VisitActions visit={v} onChanged={onChange} />
+            </div>
+          </div>
+        ))}
+      </div>
+      {adding && !closed.includes(lead.stage) && (
+        <NewVisitModal leadId={lead.id} salesOwnerId={lead.sales_owner_id} onClose={() => setAdding(false)} onSaved={(l) => (onChange(l), setAdding(false))} />
+      )}
+    </Card>
   );
 }
 
@@ -436,9 +526,13 @@ function NextSteps({ lead, onChange, reload }: { lead: LeadDetail; onChange: (l:
             <div key={f.id} className={cx("rounded-lg px-3 py-2 text-sm", due.late ? "bg-red-50 text-red-900" : "bg-amber-50 text-amber-900")}>
               <div className="flex items-center justify-between gap-2">
                 <b>{due.text}</b>
-                <button className="text-xs font-semibold text-brand" onClick={() => done(f.id)}>
-                  Mark done
-                </button>
+                {f.action === "Site visit" ? (
+                  <span className="text-xs opacity-75">Record it under Site visits</span>
+                ) : (
+                  <button className="text-xs font-semibold text-brand" onClick={() => done(f.id)}>
+                    Mark done
+                  </button>
+                )}
               </div>
               <div>{f.action}</div>
               {f.assignee && <div className="text-xs opacity-75">{f.assignee}</div>}
@@ -457,56 +551,6 @@ function NextSteps({ lead, onChange, reload }: { lead: LeadDetail; onChange: (l:
   );
 }
 
-function StageModal({ lead, onClose, onSaved }: { lead: LeadDetail; onClose: () => void; onSaved: (l: LeadDetail) => void }) {
-  const { meta } = useApp();
-  const [stage, setStage] = useState(lead.stage);
-  const [reason, setReason] = useState(meta.lost_reasons[0] ?? "");
-  const [error, setError] = useState("");
-  const isLost = meta.stages.find((s) => s.key === stage)?.kind === "lost";
-
-  async function save() {
-    try {
-      onSaved(await api<LeadDetail>(`/leads/${lead.id}/stage`, { body: { stage, lost_reason: isLost ? reason : null } }));
-    } catch (e) {
-      setError((e as ApiError).message);
-    }
-  }
-
-  return (
-    <Modal title="Change stage" onClose={onClose}>
-      <label className="mb-4 block">
-        <Label>Stage</Label>
-        <Select value={stage} onChange={(e) => setStage(e.target.value)}>
-          {meta.stages
-            .filter((s) => lead.allowed_stages.includes(s.key) || s.key === lead.stage)
-            .map((s) => (
-              <option key={s.key} value={s.key}>
-                {s.name}
-              </option>
-            ))}
-        </Select>
-      </label>
-      {isLost && (
-        <label className="mb-4 block">
-          <Label>Lost reason</Label>
-          <Select value={reason} onChange={(e) => setReason(e.target.value)}>
-            {meta.lost_reasons.map((r) => (
-              <option key={r}>{r}</option>
-            ))}
-          </Select>
-        </label>
-      )}
-      <ErrorText>{error}</ErrorText>
-      <div className="mt-4 flex justify-end gap-2">
-        <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" onClick={save} disabled={stage === lead.stage}>
-          Save
-        </Button>
-      </div>
-    </Modal>
-  );
-}
-
 function EditDetails({ lead, onDone }: { lead: LeadDetail; onDone: (l?: LeadDetail) => void }) {
   const { meta } = useApp();
   const [f, setF] = useState({
@@ -520,6 +564,8 @@ function EditDetails({ lead, onDone }: { lead: LeadDetail; onDone: (l?: LeadDeta
     source: lead.source ?? "",
     campaign: lead.campaign ?? "",
     remarks: lead.remarks ?? "",
+    unit: lead.unit ?? "",
+    deal_value: lead.deal_value ? String(lead.deal_value) : "",
   });
   const [error, setError] = useState("");
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
@@ -531,6 +577,11 @@ function EditDetails({ lead, onDone }: { lead: LeadDetail; onDone: (l?: LeadDeta
       body[k] = v === "" ? null : v;
     }
     if (!body.name) return setError("Name is required.");
+    if (body.deal_value) {
+      const n = Number(String(body.deal_value).replace(/[,\s₹]/g, ""));
+      if (!Number.isFinite(n) || n < 0) return setError("Enter the deal value as a number of rupees.");
+      body.deal_value = String(Math.round(n));
+    }
     try {
       onDone(await api<LeadDetail>(`/leads/${lead.id}`, { method: "PATCH", body }));
     } catch (e) {
@@ -565,6 +616,8 @@ function EditDetails({ lead, onDone }: { lead: LeadDetail; onDone: (l?: LeadDeta
             ))}
           </Select>
         </label>
+        {field("unit", "Unit or plot")}
+        {field("deal_value", "Quoted or expected value (₹)")}
         {field("source", "Source")}
         {field("campaign", "Campaign")}
         <label>

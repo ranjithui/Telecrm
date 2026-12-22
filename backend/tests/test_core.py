@@ -101,7 +101,10 @@ def test_stage_rules(world, as_user):
     assert r.json()["lost_reason"] == "Budget too high"
     kinds = [e["kind"] for e in r.json()["events"]]
     assert kinds.count("stage_changed") == 2
-    assert mgr.post(url, json={"stage": "booked"}).status_code == 200
+    # Booked needs the unit, deal value and booking date.
+    assert mgr.post(url, json={"stage": "booked"}).status_code == 400
+    assert mgr.post(url, json={"stage": "booked", "unit": "A-101", "deal_value": 4500000,
+                               "booking_date": "2026-01-05"}).status_code == 200
 
 
 def test_outcomes_drive_stage_and_followups(world, as_user):

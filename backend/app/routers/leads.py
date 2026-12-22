@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import can_reassign, current_user, get_visible_lead, has_role, lead_scope, require_roles, team_member_ids
-from ..models import MANAGER, SALES, TEAM_LEADER, TELECALLER, Company, FollowUp, Lead, LeadEvent, Project, Stage, User
+from ..models import (MANAGER, SALES, TEAM_LEADER, TELECALLER, Booking, Company, FollowUp, Lead, LeadEvent, Project,
+                      SiteVisit, Stage, User)
 from ..phones import mask_phone, normalize_phone
 from ..schemas import (
     EventOut,
@@ -24,8 +25,11 @@ from ..schemas import (
     OutcomeIn,
     ReassignIn,
     StageIn,
+    BookingOut,
+    VisitOut,
 )
 from ..services.rules import refresh_score
+from ..services.visits import active_booking, move_stage
 from ..services.leads import (
     active_user,
     add_event,
@@ -198,8 +202,27 @@ def _project(db: Session, user: User, project_id: uuid.UUID) -> Project:
     return p
 
 
+def visit_out(v: SiteVisit, lead: Lead, users: dict, projects: dict, mask: bool) -> VisitOut:
+    return VisitOut(id=v.id, lead_id=lead.id, lead_name=lead.name,
+                    lead_phone=mask_phone(lead.phone) if mask else lead.phone, lead_stage=lead.stage,
+                    project=projects.get(v.project_id or lead.project_id), scheduled_at=v.scheduled_at,
+                    status=v.status, sales_owner_id=v.sales_owner_id, sales_owner=users.get(v.sales_owner_id),
+                    booked_by=users.get(v.booked_by_id), feedback=v.feedback, cancel_reason=v.cancel_reason)
+
+
+def booking_out(b: Booking, users: dict) -> BookingOut:
+    return BookingOut(id=b.id, unit=b.unit, deal_value=b.deal_value, booking_date=b.booking_date,
+                      sales_owner=users.get(b.sales_owner_id), telecaller=users.get(b.telecaller_id),
+                      status=b.status, cancel_reason=b.cancel_reason)
+
+
 def lead_detail(db: Session, user: User, lead: Lead) -> LeadDetail:
     users, projects = name_maps(db, user.company_id)
+    # Open visits first (soonest first), then past ones (latest first).
+    visits = sorted(db.scalars(select(SiteVisit).where(SiteVisit.lead_id == lead.id)),
+                    key=lambda v: (v.status not in ("scheduled", "confirmed"),
+                                   v.scheduled_at.timestamp() * (1 if v.status in ("scheduled", "confirmed") else -1)))
+    booking = active_booking(db, lead)
     events = db.scalars(select(LeadEvent).where(LeadEvent.lead_id == lead.id)
                         .order_by(LeadEvent.at.desc(), LeadEvent.id))
     fus = db.scalars(select(FollowUp).where(FollowUp.lead_id == lead.id, FollowUp.status == "open")
@@ -216,6 +239,9 @@ def lead_detail(db: Session, user: User, lead: Lead) -> LeadDetail:
         last_activity_at=lead.last_activity_at, stage_changed_at=lead.stage_changed_at, created_at=lead.created_at,
         score=lead.score or 0, score_reasons=lead.score_reasons or [], buying_timeline=lead.buying_timeline,
         decision_maker=lead.decision_maker, assigned_at=lead.assigned_at, first_called_at=lead.first_called_at,
+        unit=lead.unit, deal_value=lead.deal_value,
+        visits=[visit_out(v, lead, users, projects, mask) for v in visits],
+        booking=booking_out(booking, users) if booking else None,
         events=[EventOut(id=e.id, at=e.at, kind=e.kind, actor=users.get(e.actor_id), data=e.data or {})
                 for e in events],
         followups=[FollowUpOut(id=f.id, lead_id=lead.id, lead_name=lead.name, lead_stage=lead.stage,
@@ -268,7 +294,9 @@ def update_lead(lead_id: uuid.UUID, body: LeadUpdate, user: User = Depends(curre
 @router.post("/{lead_id}/stage", response_model=LeadDetail)
 def set_stage(lead_id: uuid.UUID, body: StageIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     lead = get_visible_lead(db, user, lead_id)
-    change_stage(db, lead, body.stage, user, lost_reason=body.lost_reason)
+    move_stage(db, lead, user, body.stage, lost_reason=body.lost_reason, visit_at=body.visit_at,
+               sales_owner_id=body.sales_owner_id, visit_feedback=body.visit_feedback, unit=body.unit,
+               deal_value=body.deal_value, booking_date=body.booking_date)
     db.commit()
     return lead_detail(db, user, lead)
 

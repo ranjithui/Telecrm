@@ -5,13 +5,13 @@ import { useState } from "react";
 import { useApp } from "@/components/Shell";
 import { Card, Chip, Empty, ErrorText, Input, Label, PageHead, Select, cx, td, th } from "@/components/ui";
 import { qs } from "@/lib/api";
-import { fmtDateTime, scoreLabel, stageColor, stageName, todayIST } from "@/lib/format";
+import { fmtDateTime, fmtINRShort, scoreLabel, stageColor, stageName, todayIST } from "@/lib/format";
 import { useLoad } from "@/lib/useLoad";
 
 type LeadLink = { lead_id: string; name: string; stage: string; owner: string | null; score: number } & Record<string, unknown>;
 type Overview = {
   today: { new_leads: number; called_within_5_pct: number | null; dialed: number; connected: number; site_visits: number };
-  month: { bookings: number; revenue: number | null };
+  month: { bookings: number; revenue: number };
   funnel: { step: string; count: number; pct_of_previous: number | null }[];
   attention: {
     uncalled: LeadLink[];
@@ -147,7 +147,7 @@ export default function OverviewView() {
         <Tile label="Called within 5 min" value={t ? (t.called_within_5_pct == null ? "—" : `${t.called_within_5_pct}%`) : undefined} warn={t != null && t.called_within_5_pct != null && t.called_within_5_pct < 80} />
         <Tile label="Connected of dialled" value={t ? `${t.connected} / ${t.dialed}` : undefined} sub={rate != null ? `${rate}% connect rate` : undefined} href="/calls" />
         <Tile label="Site visits today" value={t?.site_visits} href="/follow-ups" />
-        <Tile label="Bookings this month" value={data?.month.bookings} href="/leads?stage=booked" />
+        <Tile label="Bookings this month" value={data?.month.bookings} sub={data ? `${fmtINRShort(data.month.revenue)} revenue` : undefined} href="/pipeline" />
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_380px]">

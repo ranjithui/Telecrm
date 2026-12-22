@@ -18,11 +18,13 @@ from ..models import (
     TEAM_LEADER,
     TELECALLER,
     Alert,
+    Booking,
     Call,
     Company,
     FollowUp,
     Lead,
     LeadEvent,
+    SiteVisit,
     Stage,
     User,
 )
@@ -136,6 +138,15 @@ def team_rows(db: Session, company: Company, people: list[User], start: datetime
     assigned = list(db.scalars(select(Lead).where(
         Lead.company_id == company.id, Lead.deleted.is_(False), Lead.owner_id.in_(ids),
         Lead.assigned_at >= start, Lead.assigned_at < end)))
+    # Visits done and bookings credit both the telecaller who booked the visit and the sales executive.
+    visits_done_rows = list(db.scalars(select(SiteVisit).where(
+        SiteVisit.company_id == company.id, SiteVisit.status == "done", SiteVisit.done_at >= start,
+        SiteVisit.done_at < end)))
+    d_from = (start + timedelta(hours=5, minutes=30)).date()
+    d_to = (end + timedelta(hours=5, minutes=30)).date()
+    booking_rows = list(db.scalars(select(Booking).where(
+        Booking.company_id == company.id, Booking.status == "active", Booking.booking_date >= d_from,
+        Booking.booking_date < d_to)))
     fus_due = list(db.scalars(select(FollowUp).where(
         FollowUp.company_id == company.id, FollowUp.assignee_id.in_(ids), FollowUp.due_at >= start,
         FollowUp.due_at < min(end, now), FollowUp.status != "cancelled")))
@@ -192,8 +203,10 @@ def team_rows(db: Session, company: Company, people: list[User], start: datetime
         visits_booked = sum(1 for e in mine_outcomes if e.data.get("outcome") == "site_visit_booked")
         my_stage = [e for e, owner in stage_events if owner == u.id]
         qualified = len({e.lead_id for e in my_stage if e.data.get("to") == "qualified"})
-        visits_done = len({e.lead_id for e in my_stage if e.data.get("to") == "visit_done"})
-        bookings = len({e.lead_id for e in my_stage if e.data.get("to") == "booked"})
+        visits_done = len({v.lead_id for v in visits_done_rows if u.id in (v.booked_by_id, v.sales_owner_id)})
+        my_bookings = [b for b in booking_rows if u.id in (b.telecaller_id, b.sales_owner_id)]
+        bookings = len(my_bookings)
+        revenue = sum(b.deal_value for b in my_bookings)
 
         t = targets_for(company, u.id)
         work_days = max(1, sum(1 for i in range(days) if
@@ -245,7 +258,7 @@ def team_rows(db: Session, company: Company, people: list[User], start: datetime
                            "followups_due": len(my_due), "followups_done": done, "followups_on_time": on_time,
                            "overdue": len(my_overdue), "no_next_step": len(no_next[u.id])},
             "results": {"qualified": qualified, "visits_booked": visits_booked, "visits_done": visits_done,
-                        "bookings": bookings},
+                        "bookings": bookings, "revenue": revenue},
             "score": {"total": score, "activity": round(activity), "discipline": round(discipline),
                       "results": round(results)},
             "flags": flags,
@@ -294,15 +307,16 @@ def overview(day_from: date | None = None, day_to: date | None = None, project_i
         return round(100 * len(fast) / len(judged)) if judged else None
 
     def visits_between(a, b):
-        q = select(FollowUp).join(Lead, Lead.id == FollowUp.lead_id).where(
-            lead_cond, FollowUp.action == "Site visit", FollowUp.status != "cancelled",
-            FollowUp.due_at >= a, FollowUp.due_at < b)
+        q = select(SiteVisit.id).join(Lead, Lead.id == SiteVisit.lead_id).where(
+            lead_cond, SiteVisit.status != "cancelled", SiteVisit.scheduled_at >= a, SiteVisit.scheduled_at < b)
         return len(list(db.scalars(q)))
 
     def bookings_between(a, b):
-        events = db.scalars(select(LeadEvent).join(Lead, Lead.id == LeadEvent.lead_id).where(
-            lead_cond, LeadEvent.kind == "stage_changed", LeadEvent.at >= a, LeadEvent.at < b))
-        return len({e.lead_id for e in events if (e.data or {}).get("to") == "booked"})
+        """Active bookings dated in the period: (count, total value in rupees)."""
+        da, db_ = (a + timedelta(hours=5, minutes=30)).date(), (b + timedelta(hours=5, minutes=30)).date()
+        rows = list(db.scalars(select(Booking).join(Lead, Lead.id == Booking.lead_id).where(
+            lead_cond, Booking.status == "active", Booking.booking_date >= da, Booking.booking_date < db_)))
+        return len(rows), sum(r.deal_value for r in rows)
 
     today_new = new_leads_between(t_start, t_end)
     today_calls = calls_between(t_start, t_end)
@@ -386,7 +400,7 @@ def overview(day_from: date | None = None, day_to: date | None = None, project_i
             "dialed": len(today_out), "connected": sum(1 for c in today_out if c.answered),
             "site_visits": visits_between(t_start, t_end),
         },
-        "month": {"bookings": bookings_between(m_start, m_end), "revenue": None},
+        "month": dict(zip(("bookings", "revenue"), bookings_between(m_start, m_end))),
         "funnel": funnel,
         "attention": {
             "uncalled": [lead_link(l, owners, {"waiting_min": int(working_minutes(rules, l.assigned_at, now))})
