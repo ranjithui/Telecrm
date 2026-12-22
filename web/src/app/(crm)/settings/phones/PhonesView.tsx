@@ -81,8 +81,8 @@ export default function PhonesView() {
           </thead>
           <tbody>
             {data?.map((d) => (
-              <tr key={d.id} className={cx(d.status === "revoked" && "opacity-60")}>
-                <td className={td}>
+              <tr key={d.id}>
+                <td className={cx(td, d.status === "revoked" && "opacity-60")}>
                   <div className="font-semibold">{d.user}</div>
                   <div className="text-xs text-muted">
                     {d.model ?? "Unknown phone"}
