@@ -130,7 +130,24 @@ export default function ImportView() {
       {step === 0 && (
         <Card title="Choose a file" className="mt-4 max-w-xl">
           <p className="mb-4 text-sm text-muted">The first row must have column names. A phone number column is required.</p>
-          <input type="file" accept=".xlsx,.csv" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="mb-4 block text-sm" />
+          <label
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const f = e.dataTransfer.files?.[0];
+              if (f) setFile(f);
+            }}
+            className="mb-4 flex cursor-pointer flex-col items-center gap-2 rounded-lg border-2 border-dashed border-line px-4 py-8 text-center hover:border-blue-400 hover:bg-blue-50/40"
+          >
+            <span className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white">Choose file</span>
+            <span className="text-sm text-muted">{file ? `Selected: ${file.name}` : "or drop a .csv or .xlsx file here"}</span>
+            <input
+              type="file"
+              accept=".xlsx,.csv,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              className="sr-only"
+            />
+          </label>
           <Button variant="primary" disabled={!file || busy} onClick={upload}>
             {busy ? "Reading…" : "Upload"}
           </Button>
