@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +15,12 @@ class Settings(BaseSettings):
     # Phones stay signed in longer; an admin can still remove a phone or sign the user out.
     device_session_days: int = 30
     cookie_secure: bool = False
+
+    # Values pasted into a hosting dashboard often carry spaces or line breaks at the ends.
+    @field_validator("database_url", "jwt_secret", mode="before")
+    @classmethod
+    def _strip(cls, v):
+        return v.strip() if isinstance(v, str) else v
 
 
 settings = Settings()
