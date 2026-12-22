@@ -274,6 +274,9 @@ def commit_import(db: Session, user: User, batch: ImportBatch, mapping: dict, pr
                   returning=True)
         change_stage(db, lead, "new", user, check_permission=False)
         lead.attempt_count = 0
+        # A returning lead must be called quickly again.
+        lead.first_called_at = None
+        lead.assigned_at = now
         earlier = db.get(User, lead.owner_id) if lead.owner_id else None
         if earlier and earlier.active and "telecaller" in (earlier.roles or []):
             counts[earlier.name] = counts.get(earlier.name, 0) + 1

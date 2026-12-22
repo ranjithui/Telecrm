@@ -69,6 +69,12 @@ def save_call(db: Session, user: User, device: Device, *, client_call_id: str, p
                 f.status, f.done_at = "done", started_at
         db.flush()
         refresh_next_followup(db, lead)
+    if direction == "out" or answered:
+        # Speed-to-call is met by the first call made to (or answered from) the lead.
+        if lead.first_called_at is None or started_at < lead.first_called_at:
+            lead.first_called_at = started_at
+    from .rules import refresh_score
+    refresh_score(db, lead)
     return "saved", call
 
 

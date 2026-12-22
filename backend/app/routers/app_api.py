@@ -20,6 +20,7 @@ from ..models import (
     SALES,
     TEAM_LEADER,
     TELECALLER,
+    Alert,
     AppSubmission,
     Call,
     Company,
@@ -36,6 +37,7 @@ from ..phones import mask_phone
 from ..schemas import LeadDetail, OutcomeIn, UTCDateTime
 from ..security import make_token, verify_password
 from ..services.calls import CALLBACK_ACTION, device_summary, save_call
+from ..services.rules import HOT
 from ..services.leads import add_event, allowed_stages, complete_followup, record_outcome
 from ..timeutil import ist_day_bounds, to_utc_naive, utcnow
 from .leads import lead_detail, should_mask
@@ -124,7 +126,8 @@ def app_me(s: tuple[User, Device] = Depends(app_session), db: Session = Depends(
                        .order_by(User.name))
     out.update({
         "mask_phones": should_mask(db, user),
-        "targets": {**DEFAULT_TARGETS, **(settings.get("daily_targets") or {})},
+        "targets": {**DEFAULT_TARGETS, **(settings.get("daily_targets") or {}),
+                    **((settings.get("user_targets") or {}).get(str(user.id)) or {})},
         "outcomes": [{"key": o.key, "name": o.name, "needs_followup": o.needs_followup}
                      for o in db.scalars(select(Outcome).where(Outcome.company_id == user.company_id,
                                                                Outcome.active.is_(True)).order_by(Outcome.position))],
@@ -152,6 +155,7 @@ class QueueItem(BaseModel):
     action: str | None = None
     followup_id: uuid.UUID | None = None
     attempt_count: int
+    score: int = 0
 
 
 class Today(BaseModel):
@@ -161,10 +165,19 @@ class Today(BaseModel):
     talk_s: int
 
 
+class AppAlert(BaseModel):
+    id: uuid.UUID
+    kind: str
+    message: str
+    lead_id: uuid.UUID | None
+    created_at: UTCDateTime
+
+
 class QueueOut(BaseModel):
     today: Today
     targets: dict
     items: list[QueueItem]
+    alerts: list[AppAlert] = []
 
 
 def today_stats(db: Session, user: User) -> Today:
@@ -198,7 +211,8 @@ def queue(s: tuple[User, Device] = Depends(approved_device), db: Session = Depen
         items.append(QueueItem(lead_id=lead.id, name=lead.name, phone=mask_phone(lead.phone) if mask else lead.phone,
                                dial=lead.phone, project=projects.get(lead.project_id), stage=lead.stage, reason=reason,
                                due_at=f.due_at if f else None, action=f.action if f else None,
-                               followup_id=f.id if f else None, attempt_count=lead.attempt_count))
+                               followup_id=f.id if f else None, attempt_count=lead.attempt_count,
+                               score=lead.score or 0))
 
     mine = and_(lead_scope(user), Lead.deleted.is_(False))
     due = db.execute(select(FollowUp, Lead).join(Lead, Lead.id == FollowUp.lead_id)
@@ -212,6 +226,10 @@ def queue(s: tuple[User, Device] = Depends(approved_device), db: Session = Depen
         add(lead, "new")
     for f, lead in due:
         add(lead, "followup", f)
+    open_keys = select(Stage.key).where(Stage.company_id == user.company_id, Stage.kind == "open")
+    for lead in db.scalars(select(Lead).where(mine, Lead.owner_id == user.id, Lead.score >= HOT,
+                                              Lead.stage.in_(open_keys)).order_by(Lead.score.desc())):
+        add(lead, "hot")
     # Not answered before and nothing planned: try again once 2 hours have passed.
     has_open = select(FollowUp.id).where(FollowUp.lead_id == Lead.id, FollowUp.status == "open").exists()
     for lead in db.scalars(select(Lead).where(mine, Lead.owner_id == user.id, Lead.stage == "attempting", ~has_open,
@@ -220,8 +238,31 @@ def queue(s: tuple[User, Device] = Depends(approved_device), db: Session = Depen
         add(lead, "retry")
 
     company = db.get(Company, user.company_id)
-    targets = {**DEFAULT_TARGETS, **((company.settings or {}).get("daily_targets") or {})}
-    return QueueOut(today=today_stats(db, user), targets=targets, items=items)
+    cs = company.settings or {}
+    targets = {**DEFAULT_TARGETS, **(cs.get("daily_targets") or {}),
+               **((cs.get("user_targets") or {}).get(str(user.id)) or {})}
+    alerts = db.scalars(select(Alert).where(Alert.user_id == user.id, Alert.read_at.is_(None),
+                                            Alert.created_at >= now - timedelta(hours=24))
+                        .order_by(Alert.created_at.desc()).limit(20))
+    return QueueOut(today=today_stats(db, user), targets=targets, items=items,
+                    alerts=[AppAlert(id=a.id, kind=a.kind, message=a.message, lead_id=a.lead_id,
+                                     created_at=a.created_at) for a in alerts])
+
+
+class AlertsReadIn(BaseModel):
+    ids: list[uuid.UUID] = Field(max_length=200)
+
+
+@router.post("/alerts/read")
+def app_alerts_read(body: AlertsReadIn, s: tuple[User, Device] = Depends(approved_device),
+                    db: Session = Depends(get_db)):
+    user, _ = s
+    now = utcnow()
+    for a in db.scalars(select(Alert).where(Alert.user_id == user.id, Alert.id.in_(body.ids),
+                                            Alert.read_at.is_(None))):
+        a.read_at = now
+    db.commit()
+    return {"ok": True}
 
 
 # ---- Numbers to watch for in the call history ----
@@ -285,8 +326,6 @@ class AppOutcomeIn(OutcomeIn):
     client_id: str = Field(min_length=8, max_length=64)
     lead_id: uuid.UUID
     call_client_id: str | None = Field(default=None, max_length=64)
-    # The outcome form can also update the lead's budget, as the customer said it on the call.
-    budget: str | None = Field(default=None, max_length=100)
 
 
 @router.post("/outcomes")
@@ -299,10 +338,8 @@ def upload_outcome(body: AppOutcomeIn, s: tuple[User, Device] = Depends(approved
     lead = get_visible_lead(db, user, body.lead_id)
     record_outcome(db, lead, user, body.outcome, note=body.note, followup_at=body.followup_at,
                    followup_action=body.followup_action, visit_at=body.visit_at,
-                   sales_owner_id=body.sales_owner_id, lost_reason=body.lost_reason)
-    if body.budget and body.budget.strip() and body.budget.strip() != (lead.budget or ""):
-        lead.budget = body.budget.strip()
-        add_event(db, lead, "edited", user, fields=["budget"])
+                   sales_owner_id=body.sales_owner_id, lost_reason=body.lost_reason, budget=body.budget,
+                   buying_timeline=body.buying_timeline, decision_maker=body.decision_maker)
     if body.call_client_id:
         call = db.scalar(select(Call).where(Call.device_id == device.id, Call.client_call_id == body.call_client_id))
         if call and call.lead_id == lead.id:

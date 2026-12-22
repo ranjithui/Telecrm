@@ -25,6 +25,7 @@ from ..schemas import (
     ReassignIn,
     StageIn,
 )
+from ..services.rules import refresh_score
 from ..services.leads import (
     active_user,
     add_event,
@@ -120,7 +121,8 @@ def list_leads(q: str | None = None, stage: str | None = None, project_id: uuid.
                      project=projects.get(l.project_id), source=l.source, stage=l.stage,
                      owner=users.get(l.owner_id), sales_owner=users.get(l.sales_owner_id),
                      attempt_count=l.attempt_count, next_followup_at=l.next_followup_at,
-                     last_activity_at=l.last_activity_at, created_at=l.created_at) for l in rows]
+                     last_activity_at=l.last_activity_at, created_at=l.created_at, score=l.score or 0)
+             for l in rows]
     return LeadList(items=items, total=counts[tab], page=page, page_size=page_size, counts=counts)
 
 
@@ -212,6 +214,8 @@ def lead_detail(db: Session, user: User, lead: Lead) -> LeadDetail:
         sales_owner_id=lead.sales_owner_id, sales_owner=users.get(lead.sales_owner_id),
         attempt_count=lead.attempt_count, next_followup_at=lead.next_followup_at,
         last_activity_at=lead.last_activity_at, stage_changed_at=lead.stage_changed_at, created_at=lead.created_at,
+        score=lead.score or 0, score_reasons=lead.score_reasons or [], buying_timeline=lead.buying_timeline,
+        decision_maker=lead.decision_maker, assigned_at=lead.assigned_at, first_called_at=lead.first_called_at,
         events=[EventOut(id=e.id, at=e.at, kind=e.kind, actor=users.get(e.actor_id), data=e.data or {})
                 for e in events],
         followups=[FollowUpOut(id=f.id, lead_id=lead.id, lead_name=lead.name, lead_stage=lead.stage,
@@ -256,6 +260,7 @@ def update_lead(lead_id: uuid.UUID, body: LeadUpdate, user: User = Depends(curre
             setattr(lead, k, v)
     if changed:
         add_event(db, lead, "edited", user, fields=sorted(changed))
+        refresh_score(db, lead)
         db.commit()
     return lead_detail(db, user, lead)
 
@@ -276,7 +281,8 @@ def save_outcome(lead_id: uuid.UUID, body: OutcomeIn, user: User = Depends(curre
         raise HTTPException(400, "The follow-up time is in the past.")
     record_outcome(db, lead, user, body.outcome, note=body.note.strip(), followup_at=body.followup_at,
                    followup_action=body.followup_action, visit_at=body.visit_at,
-                   sales_owner_id=body.sales_owner_id, lost_reason=body.lost_reason)
+                   sales_owner_id=body.sales_owner_id, lost_reason=body.lost_reason, budget=body.budget,
+                   buying_timeline=body.buying_timeline, decision_maker=body.decision_maker)
     db.commit()
     return lead_detail(db, user, lead)
 

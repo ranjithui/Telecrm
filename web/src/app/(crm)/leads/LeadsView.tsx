@@ -1,5 +1,7 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -7,7 +9,7 @@ import { useApp } from "@/components/Shell";
 import { Button, Chip, Empty, ErrorText, Input, Label, Modal, PageHead, Select, Tabs, Textarea, cx, td, th } from "@/components/ui";
 import { api, ApiError, qs, type LeadDetail, type LeadList } from "@/lib/api";
 import { useLoad } from "@/lib/useLoad";
-import { fmtDateTime, fmtDue, stageColor, stageName } from "@/lib/format";
+import { fmtDateTime, fmtDue, scoreLabel, stageColor, stageName } from "@/lib/format";
 
 const TAB_LABELS: Record<string, string> = {
   all: "All",
@@ -19,9 +21,12 @@ const TAB_LABELS: Record<string, string> = {
 
 export default function LeadsView() {
   const { meta, can } = useApp();
+  // Dashboards link here with ?stage= or ?source= to show the leads behind a number.
+  const params = useSearchParams();
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
-  const [stage, setStage] = useState("");
+  const [stage, setStage] = useState(params.get("stage") ?? "");
+  const [source, setSource] = useState(params.get("source") ?? "");
   const [project, setProject] = useState("");
   const [owner, setOwner] = useState("");
   const [tab, setTab] = useState("all");
@@ -30,7 +35,7 @@ export default function LeadsView() {
   const [showAdd, setShowAdd] = useState(false);
   const [showReassign, setShowReassign] = useState(false);
 
-  const filters = { q: search, stage, project_id: project, owner_id: owner };
+  const filters = { q: search, stage, project_id: project, owner_id: owner, source };
   const { data, error, reload } = useLoad<LeadList>(`/leads${qs({ ...filters, tab, page, page_size: 50 })}`);
 
   useEffect(() => {
@@ -87,6 +92,11 @@ export default function LeadsView() {
 
       <div className="mb-4 flex flex-wrap gap-2">
         <Input placeholder="Search name or phone…" value={q} onChange={(e) => setQ(e.target.value)} className="w-64" />
+        {source && (
+          <button onClick={() => (setSource(""), setPage(1))} className="rounded-full bg-slate-100 px-3 py-1.5 text-sm" title="Remove this filter">
+            Source: {source} ×
+          </button>
+        )}
         <Select value={stage} onChange={(e) => (setStage(e.target.value), setPage(1))} className="w-48">
           <option value="">Stage: all</option>
           {meta.stages.map((s) => (
@@ -149,6 +159,7 @@ export default function LeadsView() {
               <th className={th}>Project</th>
               <th className={th}>Source</th>
               <th className={th}>Stage</th>
+              <th className={th}>Intent</th>
               <th className={th}>Telecaller</th>
               <th className={th}>Last activity</th>
               <th className={th}>Next follow-up</th>
@@ -174,6 +185,9 @@ export default function LeadsView() {
                   <td className={td}>{l.source ?? "—"}</td>
                   <td className={td}>
                     <Chip className={stageColor(l.stage, meta.stages)}>{stageName(l.stage, meta.stages)}</Chip>
+                  </td>
+                  <td className={td}>
+                    <Chip className={scoreLabel(l.score).cls}>{scoreLabel(l.score).text}</Chip>
                   </td>
                   <td className={td}>
                     {l.owner ?? <span className="text-muted">Unassigned</span>}

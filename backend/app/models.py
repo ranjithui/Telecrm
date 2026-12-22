@@ -142,6 +142,15 @@ class Lead(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     deleted: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Phase 3: speed-to-call clock (restarts when the lead is reassigned) and first call made.
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime)
+    first_called_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Buying intent score 0-100 with the reasons behind it; recalculated after every activity.
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    score_reasons: Mapped[list] = mapped_column(JSON, default=list)
+    # Signals the telecaller records on the outcome form.
+    buying_timeline: Mapped[str | None] = mapped_column(String(20))  # 0-3m, 3-6m, 6m+, unsure
+    decision_maker: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class LeadEvent(Base):
@@ -255,3 +264,23 @@ class AppSubmission(Base):
     client_id: Mapped[str] = mapped_column(String(64))
     kind: Mapped[str] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Alert(Base):
+    """A message for one person from the rules: speed-to-call, reassignment, stale leads and so on."""
+
+    __tablename__ = "alerts"
+    __table_args__ = (
+        UniqueConstraint("company_id", "key"),
+        Index("ix_alerts_user_created", "user_id", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    lead_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("leads.id"))
+    kind: Mapped[str] = mapped_column(String(30))
+    message: Mapped[str] = mapped_column(String(300))
+    # Makes each alert fire once, e.g. "speed5:<lead>:<assigned time>:<user>".
+    key: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime)

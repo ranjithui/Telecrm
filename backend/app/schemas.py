@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Literal, Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
 
@@ -131,6 +131,10 @@ class MetaOut(BaseModel):
 
 # ---- Leads ----
 
+# When the customer plans to buy, as told on a call.
+Timeline = Literal["0-3m", "3-6m", "6m+", "unsure"]
+
+
 class LeadRow(BaseModel):
     id: uuid.UUID
     name: str
@@ -144,6 +148,7 @@ class LeadRow(BaseModel):
     next_followup_at: UTCDateTime | None
     last_activity_at: UTCDateTime
     created_at: UTCDateTime
+    score: int = 0
 
 
 class LeadList(BaseModel):
@@ -179,6 +184,8 @@ class LeadUpdate(BaseModel):
     source: str | None = None
     campaign: str | None = None
     remarks: str | None = None
+    buying_timeline: Timeline | None = None
+    decision_maker: bool | None = None
 
 
 class EventOut(BaseModel):
@@ -229,6 +236,12 @@ class LeadDetail(BaseModel):
     followups: list[FollowUpOut]
     can_reassign: bool
     allowed_stages: list[str]
+    score: int = 0
+    score_reasons: list[str] = []
+    buying_timeline: str | None = None
+    decision_maker: bool | None = None
+    assigned_at: UTCDateTime | None = None
+    first_called_at: UTCDateTime | None = None
 
 
 class StageIn(BaseModel):
@@ -248,6 +261,10 @@ class OutcomeIn(BaseModel):
     visit_at: datetime | None = None
     sales_owner_id: uuid.UUID | None = None
     lost_reason: str | None = None
+    # Signals for the buying intent score, as the customer said them on the call.
+    budget: str | None = Field(default=None, max_length=100)
+    buying_timeline: Timeline | None = None
+    decision_maker: bool | None = None
 
     _t = field_validator("followup_at", "visit_at")(_utc_opt)
 

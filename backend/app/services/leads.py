@@ -25,6 +25,8 @@ from ..models import (
 from ..timeutil import iso_utc, utcnow
 
 CLOSED_KINDS = {"won", "lost", "invalid"}
+# Follow-ups the rules create after an unanswered call.
+RETRY_PREFIX = "Retry call"
 
 
 def add_event(db: Session, lead: Lead, kind: str, actor: User | None, **data) -> LeadEvent:
@@ -88,6 +90,8 @@ def change_stage(db: Session, lead: Lead, new_key: str, actor: User | None,
     add_event(db, lead, "stage_changed", actor, **data)
     if actor is not None:
         audit(db, actor, "stage_changed", "lead", lead.id, **data)
+    from .rules import refresh_score
+    refresh_score(db, lead)
 
 
 def refresh_next_followup(db: Session, lead: Lead) -> None:
@@ -137,8 +141,11 @@ def active_user(db: Session, company_id: uuid.UUID, user_id: uuid.UUID, role: st
 def record_outcome(db: Session, lead: Lead, actor: User, outcome_key: str, note: str = "",
                    followup_at: datetime | None = None, followup_action: str | None = None,
                    visit_at: datetime | None = None, sales_owner_id: uuid.UUID | None = None,
-                   lost_reason: str | None = None) -> None:
+                   lost_reason: str | None = None, budget: str | None = None,
+                   buying_timeline: str | None = None, decision_maker: bool | None = None) -> None:
     """Save the result of a conversation and apply its effect on the stage."""
+    from .rules import refresh_score, schedule_retry
+
     outcome = db.scalar(select(Outcome).where(Outcome.company_id == lead.company_id,
                                               Outcome.key == outcome_key, Outcome.active.is_(True)))
     if not outcome:
@@ -154,7 +161,34 @@ def record_outcome(db: Session, lead: Lead, actor: User, outcome_key: str, note:
         data["note"] = note
     add_event(db, lead, "outcome", actor, **data)
     lead.last_activity_at = now
+    if lead.first_called_at is None:
+        lead.first_called_at = now
     kind = stage_kind(db, lead.company_id, lead.stage)
+
+    # What the customer told us on the call.
+    edited = []
+    if budget and budget.strip() and budget.strip() != (lead.budget or ""):
+        lead.budget = budget.strip()[:100]
+        edited.append("budget")
+    if buying_timeline and buying_timeline != lead.buying_timeline:
+        lead.buying_timeline = buying_timeline
+        edited.append("buying_timeline")
+    if decision_maker is not None and decision_maker != lead.decision_maker:
+        lead.decision_maker = decision_maker
+        edited.append("decision_maker")
+    if edited:
+        add_event(db, lead, "edited", actor, fields=edited)
+
+    # This call was the follow-up that was due: close it (site visits stay with the sales executive).
+    # Automatic retries are replaced by whatever this call decides.
+    for f in db.scalars(select(FollowUp).where(FollowUp.lead_id == lead.id, FollowUp.status == "open",
+                                               FollowUp.action != "Site visit")):
+        if f.action.startswith(RETRY_PREFIX):
+            f.status = "cancelled"
+        elif f.assignee_id == actor.id and f.due_at <= now:
+            f.status, f.done_at = "done", now
+            add_event(db, lead, "followup_done", actor, action=f.action)
+    refresh_next_followup(db, lead)
 
     if outcome_key == "not_answered":
         lead.attempt_count += 1
@@ -178,6 +212,9 @@ def record_outcome(db: Session, lead: Lead, actor: User, outcome_key: str, note:
 
     if followup_at:
         create_followup(db, lead, followup_at, followup_action or outcome.name, actor)
+    elif outcome_key == "not_answered":
+        schedule_retry(db, lead, actor, get_company(db, lead.company_id))
+    refresh_score(db, lead)
 
 
 def assign_owner(db: Session, lead: Lead, owner: User | None, actor: User | None, reason: str = "") -> None:
@@ -186,6 +223,8 @@ def assign_owner(db: Session, lead: Lead, owner: User | None, actor: User | None
     if old == new:
         return
     lead.owner_id = new
+    # The speed-to-call clock starts again for the new owner.
+    lead.assigned_at = utcnow()
     # Open follow-ups move with the lead.
     for f in db.scalars(select(FollowUp).where(FollowUp.lead_id == lead.id, FollowUp.status == "open",
                                                FollowUp.assignee_id == old)):

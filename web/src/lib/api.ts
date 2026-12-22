@@ -47,6 +47,7 @@ export type LeadRow = {
   next_followup_at: string | null;
   last_activity_at: string;
   created_at: string;
+  score: number;
 };
 
 export type LeadList = {
@@ -99,7 +100,21 @@ export type LeadDetail = {
   followups: FollowUp[];
   can_reassign: boolean;
   allowed_stages: string[];
+  score: number;
+  score_reasons: string[];
+  buying_timeline: Timeline | null;
+  decision_maker: boolean | null;
+  assigned_at: string | null;
+  first_called_at: string | null;
 };
+
+export type Timeline = "0-3m" | "3-6m" | "6m+" | "unsure";
+export const TIMELINES: { key: Timeline; label: string }[] = [
+  { key: "0-3m", label: "0–3 months" },
+  { key: "3-6m", label: "3–6 months" },
+  { key: "6m+", label: "6+ months" },
+  { key: "unsure", label: "Not sure" },
+];
 
 export class ApiError extends Error {
   constructor(

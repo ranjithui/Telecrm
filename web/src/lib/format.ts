@@ -111,3 +111,10 @@ export function fmtDuration(seconds: number): string {
 export function todayIST(): string {
   return dayKey.format(new Date());
 }
+
+/** Buying intent label: Hot 70+, Warm 40-69, Cold below 40. */
+export function scoreLabel(score: number): { text: string; cls: string } {
+  if (score >= 70) return { text: `Hot ${score}`, cls: "bg-red-100 text-red-800" };
+  if (score >= 40) return { text: `Warm ${score}`, cls: "bg-amber-100 text-amber-900" };
+  return { text: `Cold ${score}`, cls: "bg-sky-100 text-sky-800" };
+}

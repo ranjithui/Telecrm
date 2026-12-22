@@ -5,9 +5,9 @@ import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { useApp } from "@/components/Shell";
 import { Button, Card, Chip, ErrorText, Input, Label, Modal, Select, Textarea, cx } from "@/components/ui";
-import { api, ApiError, type LeadDetail, type LeadEvent, type Stage } from "@/lib/api";
+import { api, ApiError, TIMELINES, type LeadDetail, type LeadEvent, type Stage, type Timeline } from "@/lib/api";
 import { useLoad } from "@/lib/useLoad";
-import { defaultFollowUpTime, fmtDateTime, fmtDue, fmtDuration, fromLocalInput, stageColor, stageName } from "@/lib/format";
+import { defaultFollowUpTime, fmtDateTime, fmtDue, fmtDuration, fromLocalInput, scoreLabel, stageColor, stageName } from "@/lib/format";
 import { ReassignModal } from "../LeadsView";
 
 export default function LeadView() {
@@ -69,6 +69,7 @@ export default function LeadView() {
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[300px_1fr_300px]">
         <div className="flex flex-col gap-4">
+          <ScoreCard lead={lead} />
           {editing ? (
             <EditDetails lead={lead} onDone={(l) => (l && setLead(l), setEditing(false))} />
           ) : (
@@ -79,6 +80,8 @@ export default function LeadView() {
                 <Row k="Email" v={lead.email} />
                 <Row k="City" v={lead.city} />
                 <Row k="Budget" v={lead.budget} />
+                <Row k="Buying in" v={TIMELINES.find((t) => t.key === lead.buying_timeline)?.label ?? null} />
+                <Row k="Decision maker" v={lead.decision_maker == null ? null : lead.decision_maker ? "Yes" : "No"} />
                 <Row k="Project" v={lead.project} />
                 <Row k="Source" v={lead.source} />
                 <Row k="Campaign" v={lead.campaign} />
@@ -156,9 +159,13 @@ function OutcomeForm({ lead, onSaved }: { lead: LeadDetail; onSaved: (l: LeadDet
   const [visitAt, setVisitAt] = useState(defaultFollowUpTime(48));
   const [salesId, setSalesId] = useState(lead.sales_owner_id ?? "");
   const [lostReason, setLostReason] = useState("");
+  const [budget, setBudget] = useState(lead.budget ?? "");
+  const [timeline, setTimeline] = useState<Timeline | "">(lead.buying_timeline ?? "");
+  const [decision, setDecision] = useState<"" | "yes" | "no">(lead.decision_maker == null ? "" : lead.decision_maker ? "yes" : "no");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const chosen = meta.outcomes.find((o) => o.key === outcome);
+  const talked = ["interested", "call_back_later", "site_visit_booked"].includes(outcome);
   const sales = meta.users.filter((u) => u.active && u.roles.includes("sales"));
 
   async function save() {
@@ -169,6 +176,11 @@ function OutcomeForm({ lead, onSaved }: { lead: LeadDetail; onSaved: (l: LeadDet
       if (chosen?.needs_followup) Object.assign(body, { followup_at: fromLocalInput(followAt), followup_action: followAction || chosen.name });
       if (outcome === "site_visit_booked") Object.assign(body, { visit_at: fromLocalInput(visitAt), sales_owner_id: salesId || null });
       if (outcome === "not_interested") body.lost_reason = lostReason || "Not interested";
+      if (talked) {
+        if (budget.trim()) body.budget = budget.trim();
+        if (timeline) body.buying_timeline = timeline;
+        if (decision) body.decision_maker = decision === "yes";
+      }
       onSaved(await api<LeadDetail>(`/leads/${lead.id}/outcome`, { body }));
       setOutcome("");
       setNote("");
@@ -236,6 +248,33 @@ function OutcomeForm({ lead, onSaved }: { lead: LeadDetail; onSaved: (l: LeadDet
               </Select>
             </label>
           )}
+          {talked && (
+            <div className="grid grid-cols-3 gap-3">
+              <label>
+                <Label hint="(if they said)">Budget</Label>
+                <Input value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="e.g. 40–50 lakh" />
+              </label>
+              <label>
+                <Label>Buying in</Label>
+                <Select value={timeline} onChange={(e) => setTimeline(e.target.value as Timeline | "")}>
+                  <option value="">Not asked</option>
+                  {TIMELINES.map((t) => (
+                    <option key={t.key} value={t.key}>
+                      {t.label}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <label>
+                <Label>Decision maker on call</Label>
+                <Select value={decision} onChange={(e) => setDecision(e.target.value as "" | "yes" | "no")}>
+                  <option value="">Not asked</option>
+                  <option value="yes">Yes</option>
+                  <option value="no">No</option>
+                </Select>
+              </label>
+            </div>
+          )}
           <label>
             <Label hint="(optional)">Note</Label>
             <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What did the customer say?" />
@@ -248,6 +287,24 @@ function OutcomeForm({ lead, onSaved }: { lead: LeadDetail; onSaved: (l: LeadDet
           </div>
         </div>
       )}
+    </Card>
+  );
+}
+
+function ScoreCard({ lead }: { lead: LeadDetail }) {
+  const s = scoreLabel(lead.score);
+  return (
+    <Card title="Buying intent" actions={<Chip className={s.cls}>{s.text}</Chip>}>
+      {lead.score_reasons.length ? (
+        <ul className="flex flex-col gap-1 text-sm">
+          {lead.score_reasons.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted">No signals yet. The score grows with calls, visits and what the customer tells you.</p>
+      )}
+      <p className="mt-3 text-xs text-muted">An estimate to help decide who to call first, not a guarantee.</p>
     </Card>
   );
 }

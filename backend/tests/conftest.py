@@ -3,6 +3,7 @@ import tempfile
 
 _tmp = tempfile.mkdtemp()
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db".replace("\\", "/")
+os.environ["RULES_DISABLED"] = "1"
 os.environ["JWT_SECRET"] = "test-secret-that-is-long-enough-1234567890"
 
 import pytest  # noqa: E402
