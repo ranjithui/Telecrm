@@ -352,7 +352,7 @@ function eventText(e: LeadEvent, stages: Stage[]): { title: string; body?: strin
   const d = e.data as Record<string, string | boolean | string[] | undefined>;
   switch (e.kind) {
     case "created":
-      return { title: d.via === "import" ? `Lead imported from ${d.file}` : "Lead created", body: d.source ? `Source: ${d.source}` : undefined, tone: "bg-slate-100 text-slate-600" };
+      return { title: d.via === "import" ? `Lead imported from ${d.file}` : d.via === "sheet" ? `Lead added from Google Sheet ${d.sheet}` : "Lead created", body: d.source ? `Source: ${d.source}` : undefined, tone: "bg-slate-100 text-slate-600" };
     case "assigned":
       return {
         title: d.role === "sales" ? `Handed to sales executive ${d.to_name}` : d.to_name ? `Assigned to ${d.to_name}` : "Unassigned",
@@ -376,7 +376,7 @@ function eventText(e: LeadEvent, stages: Stage[]): { title: string; body?: strin
     case "reenquiry":
       return {
         title: d.returning ? "Enquired again — lead reopened" : "Enquired again",
-        body: [d.source, d.campaign].filter(Boolean).join(" · ") || undefined,
+        body: [d.source, d.campaign, d.sheet].filter(Boolean).join(" · ") || undefined,
         tone: "bg-orange-100 text-orange-700",
       };
     case "call": {

@@ -34,6 +34,7 @@ const SETTINGS: NavItem[] = [
   { href: "/settings/users", label: "Users and roles", roles: ["admin"] },
   { href: "/settings/projects", label: "Projects", roles: ["admin", "manager"] },
   { href: "/settings/phones", label: "Phones", roles: ["admin", "manager"] },
+  { href: "/settings/sheets", label: "Google Sheets", roles: ["admin", "manager"] },
   { href: "/settings/pipeline", label: "Stages and outcomes", roles: ["admin"] },
   { href: "/settings/rules", label: "Rules and targets", roles: ["admin", "manager"] },
 ];
