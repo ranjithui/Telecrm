@@ -1,0 +1,37 @@
+# Render Blueprint: the FastAPI backend and the Next.js web CRM, both on the free plan.
+# Frankfurt is the Render region closest to the Supabase database in Ireland.
+services:
+  - type: web
+    name: cugcrm-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      # Supabase session pooler URL, typed in on Render (never stored in the repository).
+      - key: DATABASE_URL
+        sync: false
+      # Render makes a new random value for the live site.
+      - key: JWT_SECRET
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+
+  - type: web
+    name: cugcrm-web
+    runtime: node
+    plan: free
+    region: frankfurt
+    rootDir: web
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /login
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # The backend's Render address, e.g. https://cugcrm-api.onrender.com (no slash at the end).
+      - key: BACKEND_URL
+        sync: false
